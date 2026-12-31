@@ -13509,5 +13509,9 @@
   "b6a3887f9f88accc": ["Gemischt · verbunden auf ", ["count"], " von ", ["total"]],
   "48f84d1e9a268072": ["Gemischt · angemeldet auf ", ["count"], " von ", ["total"]],
   "e093287cf174e3bb": "Keine Berechtigung zum Ändern",
-  "2b2a670d42a82cb0": "Ausgeschaltet"
+  "2b2a670d42a82cb0": "Ausgeschaltet",
+  "52d06e856c3ed277": "Verknüpfte Rechner",
+  "0dc6bc1ddbb98c3a": ["Mit ", ["machine"], " verbinden"],
+  "d71a182b5f581df5": [["label"], " antwortet nicht"],
+  "61183726645f1ad2": "Prüfen Sie, ob es eingeschaltet und erreichbar ist, und versuchen Sie es dann erneut."
 }

@@ -1,5 +1,6 @@
 import type { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
 import type { EnvironmentMachineKind, WorktreeSubmodules } from "@t3tools/contracts/environment";
+import type { PeerLinkStatus } from "@t3tools/contracts/peerLink";
 import type { VcsRef } from "@t3tools/contracts/git";
 import { gitCommandErrorDetail, thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import type { ThreadStructureRuntime } from "@t3tools/client-runtime/state/shell";
@@ -25,6 +26,12 @@ export interface EnvironmentOption {
   isPrimary: boolean;
   pinned?: boolean;
   machine: EnvironmentMachineKind;
+  /**
+   * Set when this machine is not connected to this client but is linked from
+   * `viaEnvironmentId`, whose link can pair the client with it on selection.
+   * Picker-only: routing and send logic never see these options.
+   */
+  linked?: { viaEnvironmentId: EnvironmentId; status: PeerLinkStatus };
 }
 
 /** "Add to another machine" stays muted until hovered: easy to find, quieter than the machines. */

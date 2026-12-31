@@ -13261,5 +13261,9 @@
   "b6a3887f9f88accc": ["Mixto · conectado en ", ["count"], " de ", ["total"]],
   "48f84d1e9a268072": ["Mixto · sesión iniciada en ", ["count"], " de ", ["total"]],
   "e093287cf174e3bb": "Sin permiso para cambiarlo",
-  "2b2a670d42a82cb0": "Desactivado"
+  "2b2a670d42a82cb0": "Desactivado",
+  "52d06e856c3ed277": "Equipos vinculados",
+  "0dc6bc1ddbb98c3a": ["Conectar con ", ["machine"]],
+  "d71a182b5f581df5": [["label"], " no responde"],
+  "61183726645f1ad2": "Comprueba que esté encendido y accesible e inténtalo de nuevo."
 }

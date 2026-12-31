@@ -12,6 +12,7 @@ import {
 } from "@t3tools/client-runtime/state/peerLinks";
 import { AuthAccessReadScope, AuthAccessWriteScope } from "@t3tools/contracts/auth";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PeerLinkStatus } from "@t3tools/contracts/peerLink";
 import * as DateTime from "effect/DateTime";
 import * as Atom from "effect/reactivity/Atom";
 import { useContext, useEffect, useEffectEvent } from "react";
@@ -102,6 +103,45 @@ export function useLinkedEnvironmentLabel(
     environmentId: targetEnvironmentId,
     localLabel,
   });
+}
+
+/** A machine `viaEnvironmentId` links to that this client is not connected to itself. */
+export interface PeerLinkedMachine {
+  readonly environmentId: EnvironmentId;
+  readonly viaEnvironmentId: EnvironmentId;
+  readonly label: string;
+  readonly status: PeerLinkStatus;
+}
+
+/**
+ * The machines `hostEnvironmentId` links to that are not already in this client's catalog,
+ * for pickers that can pair the client with one on selection. Listing asks every linked
+ * machine whether it answers, so callers pass a host only while a picker could show them.
+ */
+export function usePeerLinkedMachines(
+  hostEnvironmentId: EnvironmentId | null,
+): readonly PeerLinkedMachine[] {
+  const offered = useAtomValue(
+    hostEnvironmentId === null
+      ? offersNoLinksAtom
+      : offersLinkedEnvironmentsAtom(hostEnvironmentId),
+  );
+  const { environments } = useEnvironments();
+  const links = useEnvironmentQuery(
+    offered && hostEnvironmentId !== null
+      ? peerLinkEnvironment.list({ environmentId: hostEnvironmentId, input: {} })
+      : null,
+  );
+  if (!offered || hostEnvironmentId === null) return [];
+  const catalogIds = new Set(environments.map((environment) => environment.environmentId));
+  return (links.data?.links ?? [])
+    .filter((link) => !catalogIds.has(link.environmentId))
+    .map((link) => ({
+      environmentId: link.environmentId,
+      viaEnvironmentId: hostEnvironmentId,
+      label: link.label,
+      status: link.status,
+    }));
 }
 
 export function usePeerLinkHosts() {

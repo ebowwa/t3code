@@ -12721,5 +12721,9 @@
   "b6a3887f9f88accc": ["Mixed · connected on ", ["count"], " of ", ["total"]],
   "48f84d1e9a268072": ["Mixed · signed in on ", ["count"], " of ", ["total"]],
   "e093287cf174e3bb": "No permission to change it",
-  "2b2a670d42a82cb0": "Turned off"
+  "2b2a670d42a82cb0": "Turned off",
+  "52d06e856c3ed277": "Linked machines",
+  "0dc6bc1ddbb98c3a": ["Connect to ", ["machine"]],
+  "d71a182b5f581df5": [["label"], " is not answering"],
+  "61183726645f1ad2": "Check that it is on and reachable, then try again."
 }

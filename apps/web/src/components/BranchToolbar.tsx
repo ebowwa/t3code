@@ -43,7 +43,12 @@ import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { ProjectPinButton } from "./ProjectPinButton";
-import { useProject } from "../state/entities";
+import { readProjects, subscribeProjects, useProject } from "../state/entities";
+import { readEnvironment } from "../state/environments";
+import { useConnectLinkedMachine } from "../state/linkedThreadView";
+import { isScratchProject } from "@t3tools/client-runtime/state/projects";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import { projectsWithRepository } from "@t3tools/shared/repositoryProjects";
 import { environmentThreadShells } from "../state/threads";
 import {
   ADD_TO_MACHINE_LABEL_CLASS,
@@ -62,7 +67,10 @@ import {
   BranchToolbarBranchSelector,
   type BranchToolbarBranchSelectorHandle,
 } from "./BranchToolbarBranchSelector";
-import { BranchToolbarEnvironmentSelector } from "./BranchToolbarEnvironmentSelector";
+import {
+  BranchToolbarEnvironmentSelector,
+  LinkedMachineBadge,
+} from "./BranchToolbarEnvironmentSelector";
 import { openAddProjectToMachine } from "./AddProjectToMachineDialog";
 import { type AddProjectTarget, useAddProjectTargets } from "../hooks/useAddProjectTargets";
 import { BranchToolbarEnvModeSelector } from "./BranchToolbarEnvModeSelector";
@@ -230,6 +238,36 @@ interface RunContextSelectorProps {
   onUsePreviousWorktree: () => void;
   addTargets: readonly AddProjectTarget[];
   onAddToMachine: (environmentId: EnvironmentId) => void;
+  onLinkedEnvironmentSelect?: ((environment: EnvironmentOption) => void) | undefined;
+  connectingLinkedEnvironmentId?: EnvironmentId | null;
+}
+
+/** Whether `environmentId` gains a project with the same repository, once it has synced. */
+function waitForProjectOnMachine(
+  project: EnvironmentProject,
+  environmentId: EnvironmentId,
+  timeoutMs = 10_000,
+): Promise<boolean> {
+  const identity = project.repositoryIdentity;
+  if (!identity) return Promise.resolve(false);
+  const matches = (projects: ReadonlyArray<EnvironmentProject>) =>
+    projectsWithRepository(
+      projects.filter((candidate) => candidate.environmentId === environmentId),
+      identity,
+    ).length > 0;
+  if (matches(readProjects())) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const timeout = setTimeout(() => {
+      unsubscribe();
+      resolve(false);
+    }, timeoutMs);
+    const unsubscribe = subscribeProjects((projects) => {
+      if (!matches(projects)) return;
+      clearTimeout(timeout);
+      unsubscribe();
+      resolve(true);
+    });
+  });
 }
 
 const RunContextSelector = memo(function RunContextSelector({
@@ -255,6 +293,8 @@ const RunContextSelector = memo(function RunContextSelector({
   onUsePreviousWorktree,
   addTargets,
   onAddToMachine,
+  onLinkedEnvironmentSelect,
+  connectingLinkedEnvironmentId,
 }: RunContextSelectorProps) {
   const gt = useGT();
   const m = useMessages();
@@ -268,6 +308,10 @@ const RunContextSelector = memo(function RunContextSelector({
     (env) => env.environmentId,
     menuOpen,
   );
+  // Linked machines are not connected to this client, so they are not radio choices:
+  // selecting one pairs with it first (see the "Linked machines" group below).
+  const catalogEnvironments = orderedEnvironments.filter((env) => env.linked === undefined);
+  const linkedEnvironments = orderedEnvironments.filter((env) => env.linked !== undefined);
   const activeEnvironment =
     availableEnvironments?.find((env) => env.environmentId === environmentId) ?? null;
   // A folder no worktree can come from runs threads in place, whatever mode was requested.
@@ -287,7 +331,9 @@ const RunContextSelector = memo(function RunContextSelector({
         ? resolveEnvModeLabel("worktree", m)
         : resolveCurrentWorkspaceLabel(activeWorktreePath, m);
   const isPanel = mode !== "toolbar";
-  const showMachineMenu = mode !== "workspace" && (showEnvironmentPicker || addTargets.length > 0);
+  const showMachineMenu =
+    mode !== "workspace" &&
+    (showEnvironmentPicker || addTargets.length > 0 || linkedEnvironments.length > 0);
   const showWorkspaceMenu =
     mode !== "machine" && offersWorkspaceModes && (mode === "toolbar" || !forceNewWorktree);
   const isLocked =
@@ -423,7 +469,7 @@ const RunContextSelector = memo(function RunContextSelector({
           handleHighlightedPinKeyDown(
             event,
             keybindings,
-            orderedEnvironments,
+            catalogEnvironments,
             (env) => env.environmentId,
             (env) => setEnvironmentPinned(env.environmentId, !env.pinned),
           )
@@ -461,9 +507,9 @@ const RunContextSelector = memo(function RunContextSelector({
                     </span>
                   </MenuRadioItem>
                 )}
-                {orderedEnvironments.map((env, index) => {
+                {catalogEnvironments.map((env, index) => {
                   const showPinnedBreak = isPinnedSectionBoundary(
-                    orderedEnvironments,
+                    catalogEnvironments,
                     index,
                     (candidate) => candidate.pinned === true,
                   );
@@ -509,6 +555,9 @@ const RunContextSelector = memo(function RunContextSelector({
                     {addTargets.map((target) => (
                       <MenuItem
                         key={target.environmentId}
+                        disabled={
+                          target.linked !== undefined && target.linked.status !== "reachable"
+                        }
                         onClick={() => onAddToMachine(target.environmentId)}
                       >
                         <span className="flex min-w-0 items-center gap-1.5">
@@ -516,6 +565,9 @@ const RunContextSelector = memo(function RunContextSelector({
                           <span className="min-w-0 truncate" dir={textDirection(target.label)}>
                             {target.label}
                           </span>
+                          {target.linked ? (
+                            <LinkedMachineBadge status={target.linked.status} />
+                          ) : null}
                         </span>
                       </MenuItem>
                     ))}
@@ -523,6 +575,32 @@ const RunContextSelector = memo(function RunContextSelector({
                 </MenuSub>
               ) : null}
             </MenuGroup>
+            {linkedEnvironments.length > 0 ? (
+              <MenuGroup>
+                <MenuGroupLabel>
+                  <T>Linked machines</T>
+                </MenuGroupLabel>
+                {linkedEnvironments.map((env) => (
+                  <MenuItem
+                    key={env.environmentId}
+                    disabled={
+                      env.linked?.status !== "reachable" ||
+                      onLinkedEnvironmentSelect === undefined ||
+                      connectingLinkedEnvironmentId === env.environmentId
+                    }
+                    onClick={() => onLinkedEnvironmentSelect?.(env)}
+                  >
+                    <span className="flex w-full min-w-0 items-center gap-1.5">
+                      <EnvironmentMachineIcon kind={env.machine} className="size-3 shrink-0" />
+                      <span className="min-w-0 flex-1 truncate" dir={textDirection(env.label)}>
+                        {env.label}
+                      </span>
+                      <LinkedMachineBadge status={env.linked?.status ?? "unreachable"} />
+                    </span>
+                  </MenuItem>
+                ))}
+              </MenuGroup>
+            ) : null}
             {showWorkspaceMenu ? <MenuSeparator /> : null}
           </>
         ) : null}
@@ -820,6 +898,8 @@ export const BranchToolbar = memo(function BranchToolbar({
 
   const cloneTargets = useAddProjectTargets(activeProject, availableEnvironments);
   const addTargets = machineLocked ? [] : cloneTargets;
+  const { connect: connectLinkedMachine, connectingId: connectingLinkedEnvironmentId } =
+    useConnectLinkedMachine();
   const onAddToMachine = (targetEnvironmentId: EnvironmentId | null) =>
     openAddProjectToMachine({ projectRef: activeProjectRef, targetEnvironmentId });
   // A project on one machine still gets the picker when it can be added to another.
@@ -838,6 +918,40 @@ export const BranchToolbar = memo(function BranchToolbar({
   const plainProjectBaseBranch = useWorktreeBaseBranch(activeProject ?? null);
 
   if (!activeProject) return null;
+
+  const handleLinkedEnvironmentSelect = (option: EnvironmentOption) => {
+    if (!option.linked || connectingLinkedEnvironmentId !== null) return;
+    const linked = option.linked;
+    void (async () => {
+      const outcome = await connectLinkedMachine({
+        viaEnvironmentId: linked.viaEnvironmentId,
+        environmentId: option.environmentId,
+        label: option.label,
+      });
+      if (outcome.type === "unreachable") {
+        toastManager.add(
+          stackedThreadToast({
+            type: "error",
+            title: m(msg`${{ label: outcome.label }} is not answering`),
+            description: m(msg("Check that it is on and reachable, then try again.")),
+          }),
+        );
+        return;
+      }
+      if (outcome.type !== "connected") return;
+      // The machine is connected now: move the draft there when it has the project,
+      // and offer the clone dialog when it does not.
+      const scratch = isScratchProject(
+        activeProject,
+        readEnvironment(environmentId)?.serverConfig?.scratchWorkspaceRoot ?? null,
+      );
+      if (scratch || (await waitForProjectOnMachine(activeProject, option.environmentId))) {
+        onEnvironmentChange?.(option.environmentId);
+        return;
+      }
+      onAddToMachine(option.environmentId);
+    })();
+  };
 
   const startsNewWorktree =
     showGitControls && effectiveEnvMode === "worktree" && activeWorktreePath === null;
@@ -868,6 +982,8 @@ export const BranchToolbar = memo(function BranchToolbar({
     onUsePreviousWorktree,
     addTargets,
     onAddToMachine,
+    onLinkedEnvironmentSelect: handleLinkedEnvironmentSelect,
+    connectingLinkedEnvironmentId,
   } satisfies RunContextSelectorProps;
 
   if (layout === "panel") {
@@ -944,6 +1060,10 @@ export const BranchToolbar = memo(function BranchToolbar({
                 environmentId={environmentId}
                 availableEnvironments={availableEnvironments}
                 {...(showEnvironmentPicker ? { onEnvironmentChange } : {})}
+                {...(showEnvironmentPicker
+                  ? { onLinkedEnvironmentSelect: handleLinkedEnvironmentSelect }
+                  : {})}
+                connectingLinkedEnvironmentId={connectingLinkedEnvironmentId}
                 {...(addTargets.length > 0 ? { onAddToMachine: () => onAddToMachine(null) } : {})}
               />
               {showGitControls ? (

@@ -13314,5 +13314,9 @@
   "b6a3887f9f88accc": ["Mixte · connecté sur ", ["count"], " sur ", ["total"]],
   "48f84d1e9a268072": ["Mixte · connecté sur ", ["count"], " sur ", ["total"]],
   "e093287cf174e3bb": "Pas d'autorisation de le modifier",
-  "2b2a670d42a82cb0": "Désactivé"
+  "2b2a670d42a82cb0": "Désactivé",
+  "52d06e856c3ed277": "Machines liées",
+  "0dc6bc1ddbb98c3a": ["Se connecter à ", ["machine"]],
+  "d71a182b5f581df5": [["label"], " ne répond pas"],
+  "61183726645f1ad2": "Vérifiez qu'elle est allumée et joignable, puis réessayez."
 }
