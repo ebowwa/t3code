@@ -3,6 +3,7 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import {
   connectLinkedEnvironment,
+  type LinkedEnvironmentConnection,
   type LinkedThreadOpen,
   resolveLinkedThreadOpen,
 } from "@t3tools/client-runtime/linked-thread";
@@ -11,6 +12,7 @@ import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import * as AsyncResult from "effect/reactivity/AsyncResult";
 import * as Atom from "effect/reactivity/Atom";
+import { useState } from "react";
 
 import type { TurnItemSource } from "../components/chat/timelineRowContext";
 import {
@@ -329,6 +331,76 @@ export function useConnectLinkedEnvironment(
     return outcome;
   };
   return { state, connect, addWithCode };
+}
+
+/**
+ * Connects this client to a machine an environment links to, for pickers that offer linked
+ * machines: one step when the linking environment can get a pairing for this client. A machine
+ * that cannot pair this way opens the add-environment dialog prefilled for it, as a linked
+ * thread's connect does. `connectingId` names the machine a connect is running for.
+ */
+export function useConnectLinkedMachine() {
+  const navigate = useNavigate();
+  const setPrefill = useAtomSet(addEnvironmentPrefillAtom);
+  const [connectingId, setConnectingId] = useState<EnvironmentId | null>(null);
+  const quiet = { reportFailure: false, reportDefect: false } as const;
+  const requestPairing = useAtomCommand(peerLinkEnvironment.pairClient, quiet);
+  const reaches = useAtomCommand(reachesEnvironment, quiet);
+  const pair = useAtomCommand(connectPairing, quiet);
+  const connect = async (target: {
+    readonly viaEnvironmentId: EnvironmentId;
+    readonly environmentId: EnvironmentId;
+    readonly label: string;
+  }): Promise<LinkedEnvironmentConnection> => {
+    setConnectingId(target.environmentId);
+    let outcome: LinkedEnvironmentConnection;
+    try {
+      outcome = await connectLinkedEnvironment({
+        label: target.label,
+        requestPairing: async () => {
+          // Without it the linking environment refuses; the user can still pair by hand.
+          if (
+            !appAtomRegistry.get(
+              peerLinkEnvironment.pairClient.permissionAtom(target.viaEnvironmentId),
+            )
+          ) {
+            return null;
+          }
+          const result = await requestPairing({
+            environmentId: target.viaEnvironmentId,
+            input: { environmentId: target.environmentId },
+          });
+          return result._tag === "Success" ? result.value : null;
+        },
+        reaches: async (host) => {
+          const result = await reaches({ host, environmentId: target.environmentId });
+          return result._tag === "Success" && result.value;
+        },
+        pair: async ({ host, pairingCode }) => {
+          const result = await pair({
+            host,
+            pairingCode,
+            expectedEnvironmentId: target.environmentId,
+          });
+          return result._tag === "Success";
+        },
+      });
+    } catch (cause) {
+      setConnectingId(null);
+      throw cause;
+    }
+    setConnectingId(null);
+    if (outcome.type === "manual") {
+      setPrefill({
+        environmentId: target.environmentId,
+        label: outcome.label,
+        host: outcome.host,
+      });
+      void navigate({ to: "/settings/connections" });
+    }
+    return outcome;
+  };
+  return { connect, connectingId };
 }
 
 /** Where a linked thread's expanded rows read an item in full: through the linking environment. */

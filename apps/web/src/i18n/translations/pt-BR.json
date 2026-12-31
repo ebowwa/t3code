@@ -13215,5 +13215,9 @@
   "b6a3887f9f88accc": ["Misto · conectado em ", ["count"], " de ", ["total"]],
   "48f84d1e9a268072": ["Misto · conectado em ", ["count"], " de ", ["total"]],
   "e093287cf174e3bb": "Sem permissão para alterar",
-  "2b2a670d42a82cb0": "Desativado"
+  "2b2a670d42a82cb0": "Desativado",
+  "52d06e856c3ed277": "Computadores vinculados",
+  "0dc6bc1ddbb98c3a": ["Conectar a ", ["machine"]],
+  "d71a182b5f581df5": [["label"], " não está respondendo"],
+  "61183726645f1ad2": "Verifique se ele está ligado e acessível e tente novamente."
 }

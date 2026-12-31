@@ -104,7 +104,7 @@ import {
 import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { ProviderInteractionMode, RuntimeMode } from "@t3tools/contracts/providerPolicy";
 import type { UsageLimitSourceSnapshots } from "@t3tools/contracts/providerUsageLimits";
-import type { ServerProvider } from "@t3tools/contracts/server";
+import { resolveEnvironmentMachineKind, type ServerProvider } from "@t3tools/contracts/server";
 import { resolveIdleCompaction } from "@t3tools/contracts/settings";
 import { feedbackBannerItem } from "./chat/ComposerFeedback";
 import { freshSessionBannerItem } from "./chat/ComposerFreshSession";
@@ -133,6 +133,7 @@ import {
 } from "./chat/threadSelections";
 import { useChatShortcuts } from "./chat/useChatShortcuts";
 import { threadCanStartHandoff } from "@t3tools/client-runtime/state/peerLinks";
+import { usePeerLinkedMachines } from "../state/peerLinks";
 import { canMoveThreadWorkspaceAtom } from "../state/threadWorkspace";
 import { MissingWorkspaceWarning } from "./chat/ThreadWorkspaceDialog";
 import { ChatBannerLane } from "./chat/ChatBannerLane";
@@ -415,6 +416,7 @@ import {
 import type { ExpandedImagePreview } from "./chat/ExpandedImagePreview";
 import { NoActiveThreadState } from "./NoActiveThreadState";
 import {
+  type EnvironmentOption,
   offersWorkspaceModes,
   resolveEffectiveEnvMode,
   resolveLocalCheckoutBranchMismatch,
@@ -1513,6 +1515,24 @@ export default function ChatView(props: ChatViewProps) {
     activeProjectIsScratch && draftId !== null,
     draftId !== null,
   );
+  // Picker-only: machines the current machine links to join the Run-on picker so a draft
+  // can pair with one and move there. Routing and sending keep the catalog list above.
+  const linkedMachines = usePeerLinkedMachines(
+    draftId !== null
+      ? (activeThread?.environmentId ?? primaryEnvironment?.environmentId ?? null)
+      : null,
+  );
+  const pickerProjectEnvironments: readonly EnvironmentOption[] = [
+    ...logicalProjectEnvironments,
+    ...linkedMachines.map((machine) => ({
+      environmentId: machine.environmentId,
+      projectId: null,
+      label: machine.label,
+      isPrimary: false,
+      machine: resolveEnvironmentMachineKind(null),
+      linked: { viaEnvironmentId: machine.viaEnvironmentId, status: machine.status },
+    })),
+  ];
   const hasMultipleEnvironments = logicalProjectEnvironments.length > 1;
   const canAutoBalanceEnvironments = hasMultipleEnvironments && !activeProjectIsScratch;
   const activeEnvironmentOption =
@@ -1521,7 +1541,7 @@ export default function ChatView(props: ChatViewProps) {
     ) ?? null;
   const showComposerEnvironmentIndicator = shouldShowEnvironmentIndicator({
     activeEnvironment: activeEnvironmentOption,
-    canPickEnvironment: hasMultipleEnvironments,
+    canPickEnvironment: hasMultipleEnvironments || linkedMachines.length > 0,
   });
 
   const pullRequestLinking = usePullRequestLinking(environmentId);
@@ -4778,7 +4798,7 @@ export default function ChatView(props: ChatViewProps) {
                                       ? onAutoEnvironmentStable
                                       : undefined
                                   }
-                                  availableEnvironments={logicalProjectEnvironments}
+                                  availableEnvironments={pickerProjectEnvironments}
                                   {...(isServerThread
                                     ? {}
                                     : {
@@ -4875,7 +4895,7 @@ export default function ChatView(props: ChatViewProps) {
                   offersWorkspaceModes={workspaceModesOffered}
                   envLocked={workspaceLocked}
                   machineLocked={machineLocked}
-                  availableEnvironments={logicalProjectEnvironments}
+                  availableEnvironments={pickerProjectEnvironments}
                   autoEnvironmentLabel={autoEnvironmentLabel}
                   onAutoEnvironment={
                     draftId &&

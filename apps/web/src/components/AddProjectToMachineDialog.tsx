@@ -23,11 +23,12 @@ import {
 } from "@t3tools/shared/cloneUrl";
 import { ArrowRightIcon } from "lucide-react";
 import { useId, useState } from "react";
-import { useMessages, T, useGT, Var, plural, part } from "gt-react";
+import { msg, useMessages, T, useGT, Var, plural, part } from "gt-react";
 import { create } from "zustand";
 
 import { type DraftId, useComposerDraftStore } from "../composerDraftStore";
-import { useAddProjectTargets } from "../hooks/useAddProjectTargets";
+import { type AddProjectTarget, useAddProjectTargets } from "../hooks/useAddProjectTargets";
+import { useConnectLinkedMachine } from "../state/linkedThreadView";
 import { useNewThreadHandler } from "../hooks/useHandleNewThread";
 import { useLogicalProjectEnvironments } from "../hooks/useLogicalProjectEnvironments";
 import {
@@ -45,6 +46,7 @@ import { holdProjectCloneToasts, silenceProjectCloneToasts } from "../state/proj
 import { projectEnvironment } from "../state/projects";
 import { useDebouncedValue } from "../state/queries";
 import { useEnvironmentQuery } from "../state/query";
+import { LinkedMachineBadge } from "./BranchToolbarEnvironmentSelector";
 import { getEnvironmentBrowsePlatform } from "./CommandPalette.logic";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { Button } from "./ui/button";
@@ -182,6 +184,25 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
 
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { connect: connectLinkedMachine, connectingId } = useConnectLinkedMachine();
+  const connecting = target?.linked !== undefined && connectingId === target.environmentId;
+
+  // A linked target is not connected to this client yet: pairing comes first. On success
+  // the target list re-derives with the machine connected under the same target id, and
+  // the clone form below takes over. A machine that cannot pair this way opens
+  // Settings → Connections prefilled instead (the hook navigates).
+  const startConnect = async (linkedTarget: AddProjectTarget) => {
+    if (!linkedTarget.linked || connectingId !== null) return;
+    setError(null);
+    const outcome = await connectLinkedMachine({
+      viaEnvironmentId: linkedTarget.linked.viaEnvironmentId,
+      environmentId: linkedTarget.environmentId,
+      label: linkedTarget.label,
+    });
+    if (outcome.type === "unreachable") {
+      setError(m(msg`${{ label: outcome.label }} is not answering`));
+    }
+  };
 
   // The project or every target can vanish while the dialog is open. Submitting
   // before the file list loads would silently skip the default .env copies.
@@ -232,6 +253,10 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
 
   const submit = async () => {
     if (!project || !target || submitting) return;
+    if (target.linked) {
+      await startConnect(target);
+      return;
+    }
     if (destinationPath.trim().length === 0) {
       setError(gt`Choose a folder on the other machine.`);
       return;
@@ -357,6 +382,8 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                       if (!value) return;
                       setTargetId(value);
                       setError(null);
+                      const next = targets.find((t) => t.environmentId === value);
+                      if (next?.linked) void startConnect(next);
                     }}
                     items={targets.map((t) => ({ value: t.environmentId, label: t.label }))}
                   >
@@ -368,10 +395,15 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                     </SelectTrigger>
                     <SelectPopup>
                       {targets.map((t) => (
-                        <SelectItem key={t.environmentId} value={t.environmentId}>
+                        <SelectItem
+                          key={t.environmentId}
+                          value={t.environmentId}
+                          disabled={t.linked !== undefined && t.linked.status !== "reachable"}
+                        >
                           <span className="inline-flex items-center gap-1.5">
                             <EnvironmentMachineIcon kind={t.machine} className="size-3" />
                             {t.label}
+                            {t.linked ? <LinkedMachineBadge status={t.linked.status} /> : null}
                           </span>
                         </SelectItem>
                       ))}
@@ -388,6 +420,7 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
                     >
                       {target?.label ?? gt`No machine available`}
                     </span>
+                    {target?.linked ? <LinkedMachineBadge status={target.linked.status} /> : null}
                   </span>
                 )}
                 <span className="flex min-w-0 font-mono text-muted-foreground text-xs">
@@ -551,12 +584,16 @@ function AddProjectToMachineDialog({ request }: { request: AddProjectToMachineRe
             <Button type="button" variant="outline" onClick={close}>
               <T>Cancel</T>
             </Button>
-            <Button type="submit" disabled={unavailable || submitting}>
-              {submitting
-                ? gt`Starting…`
-                : target
-                  ? gt`Clone to ${{ machine: target.label }}`
-                  : gt`Clone to machine`}
+            <Button type="submit" disabled={unavailable || submitting || connecting}>
+              {connecting
+                ? gt`Connecting…`
+                : submitting
+                  ? gt`Starting…`
+                  : target?.linked
+                    ? gt`Connect to ${{ machine: target.label }}`
+                    : target
+                      ? gt`Clone to ${{ machine: target.label }}`
+                      : gt`Clone to machine`}
             </Button>
           </DialogFooter>
         </form>

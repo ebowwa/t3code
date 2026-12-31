@@ -4,6 +4,7 @@ import { useAtomValue } from "@effect/atom-react";
 import { shortcutLabelForCommand } from "../keybindings";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { PeerLinkStatus } from "@t3tools/contracts/peerLink";
 import { PlusIcon, ScaleIcon } from "lucide-react";
 import { Fragment, memo, useState } from "react";
 import { T, useGT } from "gt-react";
@@ -38,12 +39,30 @@ interface BranchToolbarEnvironmentSelectorProps {
   availableEnvironments: readonly EnvironmentOption[];
   onEnvironmentChange?: (environmentId: EnvironmentId) => void;
   onAddToMachine?: (() => void) | undefined;
+  onLinkedEnvironmentSelect?: ((environment: EnvironmentOption) => void) | undefined;
+  connectingLinkedEnvironmentId?: EnvironmentId | null;
 }
 
 // Action values cannot collide with server-minted environment IDs.
 const AUTO_VALUE = "action:auto";
 const ADD_MACHINE_VALUE = "action:add-machine";
 const environmentValue = (id: EnvironmentId) => `env:${id}`;
+const linkedValue = (id: EnvironmentId) => `linked:${id}`;
+
+/** Marks a machine this client reaches only through another machine's link. */
+export function LinkedMachineBadge({ status }: { status: PeerLinkStatus }) {
+  const gt = useGT();
+  return (
+    <span className="inline-flex shrink-0 items-center gap-1.5 text-muted-foreground text-2xs">
+      <span className="rounded-sm bg-muted px-1 py-px font-medium">{gt`Linked`}</span>
+      {status === "reachable" ? null : status === "expired" ? (
+        <span>{gt`Expired`}</span>
+      ) : (
+        <span>{gt`Unreachable`}</span>
+      )}
+    </span>
+  );
+}
 
 export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvironmentSelector({
   autoEnvironmentLabel,
@@ -53,6 +72,8 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
   availableEnvironments,
   onEnvironmentChange,
   onAddToMachine,
+  onLinkedEnvironmentSelect,
+  connectingLinkedEnvironmentId,
 }: BranchToolbarEnvironmentSelectorProps) {
   const gt = useGT();
   const [open, setOpen] = useState(false);
@@ -68,13 +89,21 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
   );
   const activeEnvironment =
     availableEnvironments.find((env) => env.environmentId === environmentId) ?? null;
+  // Linked machines are not connected to this client, so they are not select values:
+  // choosing one pairs with it first (see the "Linked machines" group below).
+  const catalogEnvironments = orderedEnvironments.filter((env) => env.linked === undefined);
+  const linkedEnvironments = orderedEnvironments.filter((env) => env.linked !== undefined);
 
   const environmentItems = [
     ...(onAutoEnvironment
       ? [{ value: AUTO_VALUE, label: autoEnvironmentLabel ?? gt`Auto balance` }]
       : []),
-    ...orderedEnvironments.map((env) => ({
+    ...catalogEnvironments.map((env) => ({
       value: environmentValue(env.environmentId),
+      label: env.label,
+    })),
+    ...linkedEnvironments.map((env) => ({
+      value: linkedValue(env.environmentId),
       label: env.label,
     })),
     ...(onAddToMachine ? [{ value: ADD_MACHINE_VALUE, label: gt`Add to another machine` }] : []),
@@ -82,7 +111,12 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
 
   // Match the xs control's height and padding: the composer strip has no min-height,
   // and its glass seam assumes that height even when this label is the only control.
-  if (envLocked || (onEnvironmentChange === undefined && onAddToMachine === undefined)) {
+  if (
+    envLocked ||
+    (onEnvironmentChange === undefined &&
+      onAddToMachine === undefined &&
+      onLinkedEnvironmentSelect === undefined)
+  ) {
     const lockedRow = (
       <span
         className="inline-flex h-7 min-w-0 max-w-full items-center gap-1.5 border border-transparent px-1.75 font-normal text-muted-foreground/70 text-sm sm:h-6 sm:text-xs"
@@ -116,6 +150,11 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
           onAddToMachine?.();
         } else if (value === AUTO_VALUE) {
           onAutoEnvironment?.();
+        } else if (value?.startsWith("linked:")) {
+          const option = linkedEnvironments.find(
+            (env) => env.environmentId === (value.slice(7) as EnvironmentId),
+          );
+          if (option) onLinkedEnvironmentSelect?.(option);
         } else if (value?.startsWith("env:")) {
           onEnvironmentChange?.(value.slice(4) as EnvironmentId);
         }
@@ -159,7 +198,7 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
           handleHighlightedPinKeyDown(
             event,
             keybindings,
-            orderedEnvironments,
+            catalogEnvironments,
             (env) => env.environmentId,
             (env) => setEnvironmentPinned(env.environmentId, !env.pinned),
           )
@@ -183,9 +222,9 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
               </span>
             </SelectItem>
           )}
-          {orderedEnvironments.map((env, index) => {
+          {catalogEnvironments.map((env, index) => {
             const showPinnedBreak = isPinnedSectionBoundary(
-              orderedEnvironments,
+              catalogEnvironments,
               index,
               (candidate) => candidate.pinned === true,
             );
@@ -224,6 +263,32 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
             </SelectItem>
           ) : null}
         </SelectGroup>
+        {linkedEnvironments.length > 0 ? (
+          <SelectGroup>
+            <SelectGroupLabel>
+              <T>Linked machines</T>
+            </SelectGroupLabel>
+            {linkedEnvironments.map((env) => (
+              <SelectItem
+                key={env.environmentId}
+                value={linkedValue(env.environmentId)}
+                disabled={
+                  env.linked?.status !== "reachable" ||
+                  onLinkedEnvironmentSelect === undefined ||
+                  connectingLinkedEnvironmentId === env.environmentId
+                }
+              >
+                <span className="flex w-full min-w-0 items-center gap-1.5">
+                  <EnvironmentMachineIcon kind={env.machine} className="size-3 shrink-0" />
+                  <span className="min-w-0 flex-1 truncate" dir={textDirection(env.label)}>
+                    {env.label}
+                  </span>
+                  <LinkedMachineBadge status={env.linked?.status ?? "unreachable"} />
+                </span>
+              </SelectItem>
+            ))}
+          </SelectGroup>
+        ) : null}
       </SelectPopup>
     </Select>
   );
