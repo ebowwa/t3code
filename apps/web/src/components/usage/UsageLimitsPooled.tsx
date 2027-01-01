@@ -5,6 +5,8 @@ import {
   collectLimitPools,
   displayLimitWindows,
   type LimitAccount,
+  type LimitNoticeAccess,
+  type LimitNoticeEntry,
   type LimitPool,
   type LimitPoolMember,
   type LimitPoolWindow,
@@ -47,12 +49,13 @@ import { Popover, PopoverCreateHandle, PopoverPopup, PopoverTrigger } from "../u
 import { PaceIcon, ResetCreditDialog, barColor, usePaceMark, useResetCredit } from "./UsageLimits";
 import {
   collectExternalUsageLinks,
-  collectLimitNotices,
+  collectLimitNoticeEntries,
   cursorUsageWindowDetails,
   formatDuration,
   formatResetsIn,
   resetCreditChoices,
 } from "@t3tools/shared/usageLimitsCopy";
+import { useUsageAccessChoices } from "./UsageAccessDialog";
 
 export function accountInitials(email: string): string {
   const [local = "", domain = ""] = email.split("@");
@@ -862,7 +865,7 @@ export function UsageLimitsPooled({
   const segmentPopoverActions = useRef<PopoverPrimitive.Root.Actions | null>(null);
   const pools = collectLimitPools(collectLimitAccounts(presentations), now);
   const quotaSources = collectHttpQuotaSources(presentations);
-  const notices = collectLimitNotices(presentations, m);
+  const noticeEntries = collectLimitNoticeEntries(presentations, m);
   const externalLinks = collectExternalUsageLinks(presentations, m);
   const unplacedLinks = externalLinks.filter(
     (link) => !pools.some((pool) => pool.driver === link.driver),
@@ -870,7 +873,7 @@ export function UsageLimitsPooled({
   return (
     <div className="flex flex-col gap-8">
       {pools.length === 0 &&
-      notices.length === 0 &&
+      noticeEntries.length === 0 &&
       externalLinks.length === 0 &&
       quotaSources.length === 0 ? (
         <p className="text-sm text-muted-foreground">
@@ -952,21 +955,55 @@ export function UsageLimitsPooled({
           <ManageUsageButton link={link} />
         </section>
       ))}
-      <LimitNotices notices={notices} />
+      <LimitNotices entries={noticeEntries} />
     </div>
   );
 }
 
-function LimitNotices({ notices }: { readonly notices: readonly string[] }) {
-  if (notices.length === 0) return null;
+function LimitNotices({ entries }: { readonly entries: readonly LimitNoticeEntry[] }) {
+  if (entries.length === 0) return null;
   return (
     <Alert variant="warning" controlAlignment="first-line">
       <AlertTriangleIcon />
-      {notices.map((notice) => (
-        <AlertTitle key={notice} className="break-words">
-          {notice}
+      {entries.map((entry) => (
+        <AlertTitle
+          key={
+            entry.access
+              ? `${entry.text}\0${entry.access.environmentId}\0${entry.access.instanceId}`
+              : entry.text
+          }
+        >
+          <span className="flex flex-wrap items-center gap-x-3 gap-y-1 break-words">
+            <span>{entry.text}</span>
+            {entry.access ? <LimitNoticeAllow access={entry.access} /> : null}
+          </span>
         </AlertTitle>
       ))}
     </Alert>
+  );
+}
+
+/** The notice itself is the way to answer it: allowing saves to the environment that owns the agent. */
+function LimitNoticeAllow({ access }: { readonly access: LimitNoticeAccess }) {
+  const choices = useUsageAccessChoices(
+    [
+      {
+        environmentId: access.environmentId,
+        environmentLabel: access.environmentLabel,
+        instanceId: access.instanceId,
+        driver: access.driver,
+      },
+    ],
+    () => {},
+  );
+  return (
+    <Button
+      size="compact"
+      variant="outline"
+      disabled={choices.saving}
+      onClick={() => void choices.answer(true)}
+    >
+      <T>Allow</T>
+    </Button>
   );
 }

@@ -41,7 +41,9 @@ import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textG
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
 import { openCodeUsageReader, type OpenCodeUsageReaderEnv } from "./usage.ts";
 import { withUsageAccess, workspaceUsage } from "@t3tools/provider-core/server/usageLimits";
+import type { ServerProviderUsageLimits } from "@t3tools/contracts/providerUsageLimits";
 import { readOpenCodeGoUsageLimits } from "./usageLimits.ts";
+import { readZaiUsageLimits } from "./zaiUsageLimits.ts";
 import { loadOpenCode2Catalog, loadOpenCode2DirectoryCatalog } from "./openCode2Catalog.ts";
 import {
   checkOpenCodeProviderStatus,
@@ -613,12 +615,35 @@ export const OpenCodeDriver: ProviderDriver<
       Effect.provideService(HttpClient.HttpClient, httpClient),
       Effect.provideService(Digest.Digest, digest),
     );
+    // Reads the instance config's ZAI coding-plan key for its quota windows.
+    const zaiUsageLimits = withUsageAccess(
+      usageAccess,
+      readZaiUsageLimits({
+        enabled: effectiveConfig.enabled,
+        serverUrl: effectiveConfig.serverUrl,
+        environment: processEnv,
+      }),
+    ).pipe(
+      Effect.provideService(FileSystem.FileSystem, fileSystem),
+      Effect.provideService(Path.Path, pathService),
+      Effect.provideService(HttpClient.HttpClient, httpClient),
+      Effect.provideService(Digest.Digest, digest),
+    );
+    // A ZAI key has no OpenCode limits source, so when every other read comes back
+    // without windows, the Z.AI quota read is the only place its limits live.
+    const withZaiFallback = (
+      limits: ServerProviderUsageLimits,
+    ): Effect.Effect<ServerProviderUsageLimits> =>
+      limits.windows.length > 0 || limits.needsUsageAccess
+        ? Effect.succeed(limits)
+        : Effect.map(zaiUsageLimits, (zai) => (zai.windows.length > 0 ? zai : limits));
     let unsupportedUsageVersion: string | undefined;
     const checkUsageLimits = Effect.gen(function* () {
-      if (!effectiveConfig.enabled) return yield* legacyUsageLimits;
+      if (!effectiveConfig.enabled)
+        return yield* Effect.flatMap(legacyUsageLimits, withZaiFallback);
       const runtime = yield* runtimeProbe.get;
       if (runtime.generation === "v1" || runtime.version === unsupportedUsageVersion)
-        return yield* legacyUsageLimits;
+        return yield* Effect.flatMap(legacyUsageLimits, withZaiFallback);
       const limits = yield* openCode2Server.withConnection((connection) =>
         connection.usageLimits(machineDirectory(connection)),
       );
@@ -630,7 +655,9 @@ export const OpenCodeDriver: ProviderDriver<
         workspaceUsage.set(legacy, limits);
       if (limits?.credentialFingerprint && legacy.needsUsageAccess)
         return { ...legacy, credentialFingerprint: limits.credentialFingerprint };
-      return limits !== undefined && legacy.unavailable?.reason === "unsupported" ? limits : legacy;
+      const fallback =
+        limits !== undefined && legacy.unavailable?.reason === "unsupported" ? limits : legacy;
+      return yield* withZaiFallback(fallback);
     }).pipe(
       // Each inner stage (version probe, server startup/verify, usage HTTP reads) bounds itself,
       // so cold starts and T3CODE_OPENCODE_PROBE_TIMEOUT_MS overrides are not cut off at 10s.

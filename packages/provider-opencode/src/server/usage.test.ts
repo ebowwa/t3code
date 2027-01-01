@@ -459,6 +459,51 @@ describe("readOpenCodeUsage", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("keys non-gateway records on the provider-qualified model", () =>
+    Effect.gen(function* () {
+      const fileSystem = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const dir = yield* fileSystem.makeTempDirectoryScoped({ prefix: "usage-reader-test-" });
+      const db = yield* openDatabase(path.join(dir, "opencode.db"));
+      yield* db.unsafe(
+        "CREATE TABLE session_message (id TEXT, session_id TEXT, type TEXT, seq INTEGER, time_created INTEGER, data TEXT)",
+      );
+      const created = 1780000000000;
+      const insert = (seq: number, id: string, providerID: string, modelId: string) =>
+        db.unsafe("INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?)", [
+          id,
+          "session-1",
+          "assistant",
+          seq,
+          created + seq,
+          JSON.stringify({
+            time: { created: created + seq },
+            agent: "build",
+            model: { id: modelId, providerID },
+            content: [],
+            finish: "stop",
+            cost: 0,
+            tokens: { input: 100, output: 20, reasoning: 0, cache: { read: 0, write: 0 } },
+          }),
+        ]);
+      yield* insert(1, "assistant-zai", "zai", "glm-5.4");
+      // The gateways keep their bare model names; their pricing prefixes already separate them.
+      yield* insert(2, "assistant-go", "opencode-go", "glm-5.4");
+
+      const result = yield* readOpenCodeUsage(dir, 0);
+      assert.isFalse(result.error);
+      assert.deepStrictEqual(
+        result.files
+          .flatMap((file) => file.records)
+          .map((record) => [record.model, record.rateModel]),
+        [
+          ["zai/glm-5.4", "glm-5.4"],
+          ["glm-5.4", "opencode_go/glm-5.4"],
+        ],
+      );
+    }).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.effect("gives NVIDIA-provider models a rate model LiteLLM prices", () =>
     Effect.gen(function* () {
       const fileSystem = yield* FileSystem.FileSystem;
@@ -879,7 +924,7 @@ describe("openCodeUsageReader", () => {
       assert.deepStrictEqual(yield* scanWithFreshModule(), ["opencode:msg-source"]);
       assert.strictEqual(
         (JSON.parse(yield* fileSystem.readFileString(cachePath)) as { version: number }).version,
-        5,
+        6,
       );
     }).pipe(Effect.provide(NodeServices.layer)),
   );

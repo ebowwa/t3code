@@ -29,7 +29,10 @@ import { Switch } from "../ui/switch";
 import { toastManager } from "../ui/toast";
 
 /** Each environment keeps its own answer per agent; one choice here saves to every listed environment. */
-function useUsageAccessChoices(prompts: readonly UsageAccessPrompt[], onAnswered: () => void) {
+export function useUsageAccessChoices(
+  prompts: readonly UsageAccessPrompt[],
+  onAnswered: () => void,
+) {
   const gt = useGT();
   const mutateProviderInstance = useAtomCommand(serverEnvironment.mutateProviderInstance, {
     reportFailure: false,
