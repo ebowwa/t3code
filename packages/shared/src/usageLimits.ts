@@ -957,16 +957,37 @@ export function limitsNotice(
   return limits.windows.length === 0 ? copy.noLimitsReported() : null;
 }
 
-export function collectLimitNotices(
+/** The provider instance a needs-access notice belongs to, so a client can offer the answer inline. */
+export interface LimitNoticeAccess {
+  readonly environmentId: EnvironmentId;
+  readonly environmentLabel: string;
+  readonly instanceId: ProviderInstanceId;
+  readonly driver: ServerProvider["driver"];
+}
+
+export interface LimitNoticeEntry {
+  readonly text: string;
+  readonly access?: LimitNoticeAccess;
+}
+
+export function collectLimitNoticeEntries(
   presentations: LimitPresentations,
   copy: LimitNoticeCopy = DEFAULT_LIMIT_NOTICE_COPY,
-): readonly string[] {
+): readonly LimitNoticeEntry[] {
   const label = (environmentLabel: string, subject: string) =>
     presentations.size > 1 ? `${environmentLabel} · ${subject}` : subject;
-  const notices = new Set<string>();
+  const entries: LimitNoticeEntry[] = [];
+  const seen = new Set<string>();
+  const add = (text: string, access?: LimitNoticeAccess) => {
+    // Identical texts for different instances stay separate entries; each carries its own answer.
+    const key = access ? `${text}\0${access.environmentId}\0${access.instanceId}` : text;
+    if (seen.has(key)) return;
+    seen.add(key);
+    entries.push(access ? { text, access } : { text });
+  };
   // A failed hub read needs no notice when another report already shows the account's row.
   const failedAccounts = unshownFailedHubAccounts(presentations);
-  for (const presentation of presentations.values()) {
+  for (const [environmentId, presentation] of presentations) {
     const environmentLabel = presentation.entry.target.label;
     for (const provider of providersWithLimits(presentation.serverConfig?.providers ?? [])) {
       const limits = provider.usageLimits;
@@ -981,13 +1002,24 @@ export function collectLimitNotices(
       }
       const notice = limits ? limitsNotice(limits, copy) : null;
       const name = provider.displayName?.trim() || String(provider.driver);
-      if (notice) notices.add(`${label(environmentLabel, name)}: ${notice}`);
+      if (notice)
+        add(
+          `${label(environmentLabel, name)}: ${notice}`,
+          limits?.needsUsageAccess
+            ? {
+                environmentId,
+                environmentLabel,
+                instanceId: provider.instanceId,
+                driver: provider.driver,
+              }
+            : undefined,
+        );
     }
     for (const source of presentation.serverConfig?.usageLimitSources ?? []) {
       if (source.error) {
-        notices.add(`${label(environmentLabel, source.label)}: ${source.error}`);
+        add(`${label(environmentLabel, source.label)}: ${source.error}`);
       } else if (source.accounts.length === 0 && source.unreadProviders?.length) {
-        notices.add(
+        add(
           copy.unreadProviders(
             label(environmentLabel, source.label),
             source.unreadProviders.join(", "),
@@ -997,17 +1029,24 @@ export function collectLimitNotices(
         (source.kind === "http" ? (source.quotaAccounts?.length ?? 0) : source.accounts.length) ===
         0
       ) {
-        notices.add(copy.noAccountsReported(label(environmentLabel, source.label)));
+        add(copy.noAccountsReported(label(environmentLabel, source.label)));
       }
       for (const account of source.accounts) {
         const name = failedAccounts.get(account);
         if (name === undefined) continue;
         const notice = limitsNotice(account.usageLimits, copy);
-        notices.add(`${label(environmentLabel, source.label)} · ${name}: ${notice}`);
+        add(`${label(environmentLabel, source.label)} · ${name}: ${notice}`);
       }
     }
   }
-  return [...notices];
+  return entries;
+}
+
+export function collectLimitNotices(
+  presentations: LimitPresentations,
+  copy: LimitNoticeCopy = DEFAULT_LIMIT_NOTICE_COPY,
+): readonly string[] {
+  return [...new Set(collectLimitNoticeEntries(presentations, copy).map((entry) => entry.text))];
 }
 
 export function remainingPercent(window: ServerProviderUsageWindow): number {

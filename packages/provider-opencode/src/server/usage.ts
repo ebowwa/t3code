@@ -93,19 +93,24 @@ function parseOpenCodeMessage(
   const paid = typeof cost === "number" && Number.isFinite(cost) && cost > 0;
   if (totalTokens(totals) === 0 && !paid) return null;
   const prefix = LITELLM_PREFIXES.get(providerId);
-  const rateModel =
+  const specialRateModel =
     prefix !== undefined && !model.includes("/")
       ? `${prefix}/${model}`
       : providerId === "nvidia"
         ? nvidiaRateModel(model)
         : undefined;
+  // Bare model names repeat across resellers, so a non-gateway provider's records key on the
+  // provider-qualified model; pricing keeps resolving through the bare name as the rate model.
+  const attributed =
+    providerId !== "" && !OPENCODE_GATEWAYS.has(providerId) && !model.includes("/");
+  const rateModel = specialRateModel ?? (attributed ? model : undefined);
   const free =
     OPENCODE_GATEWAYS.has(providerId) &&
     (model.endsWith("-free") || FREE_GATEWAY_MODELS.has(`${providerId}/${model}`));
   return {
     provider: "opencode",
     timestampMs,
-    model,
+    model: attributed ? `${providerId}/${model}` : model,
     ...(rateModel ? { rateModel } : {}),
     sessionId: fallback.sessionId || text(message.sessionID),
     totals,
@@ -162,9 +167,9 @@ interface CachedRootScan {
 }
 
 const OPENCODE_CACHE_FILE_NAME = "usage-opencode-cache-v1.json";
-const OPENCODE_CACHE_VERSION = 5 as const;
-// Version 4 counted OpenCode 1 fork copies. Its snapshots stay usable unless one repeats a reply.
-const OPENCODE_CACHE_VERSION_BEFORE_FORK_COPIES = 4 as const;
+// Version 5 and earlier keyed non-gateway records on bare model names, which cannot be
+// attributed after the fact, so their snapshots are discarded rather than migrated.
+const OPENCODE_CACHE_VERSION = 6 as const;
 const OPENCODE_DB_NAME_PATTERN = /^opencode(?:-[a-zA-Z0-9_-]+)?\.db$/;
 const PERSIST_DEBOUNCE_MS = 2_000;
 
@@ -261,9 +266,8 @@ function decodeOpenCodeCache(document: unknown): Map<string, CachedDatabaseSnaps
     readonly databases?: unknown;
   };
   const strings = root.strings;
-  const beforeForkCopies = root.version === OPENCODE_CACHE_VERSION_BEFORE_FORK_COPIES;
   if (
-    (root.version !== OPENCODE_CACHE_VERSION && !beforeForkCopies) ||
+    root.version !== OPENCODE_CACHE_VERSION ||
     !Array.isArray(strings) ||
     !strings.every((value): value is string => typeof value === "string") ||
     typeof root.databases !== "object" ||
@@ -280,7 +284,6 @@ function decodeOpenCodeCache(document: unknown): Map<string, CachedDatabaseSnaps
       continue;
     }
     const records: UsageRecord[] = [];
-    const usageKeys = new Set<string>();
     let valid = true;
     for (const row of entry.r) {
       if (!Array.isArray(row) || row.length !== 11) {
@@ -336,14 +339,6 @@ function decodeOpenCodeCache(document: unknown): Map<string, CachedDatabaseSnaps
         speed: "standard",
         dedupeKey,
       });
-      if (beforeForkCopies) {
-        const key = copiedUsageKey(records.at(-1)!);
-        if (usageKeys.has(key)) {
-          valid = false;
-          break;
-        }
-        usageKeys.add(key);
-      }
     }
     if (!valid) continue;
     snapshots.set(dbPath, {
@@ -370,13 +365,6 @@ const loadDiskCacheForStateDir = Effect.fn("openCodeUsageReader.loadDiskCache")(
   );
   for (const [dbPath, snapshot] of decodeOpenCodeCache(document)) {
     if (!dbSnapshotCache.has(dbPath)) dbSnapshotCache.set(dbPath, snapshot);
-  }
-  // Save the checked snapshots under the current version so the check runs once.
-  if (
-    (document as { readonly version?: unknown } | null)?.version ===
-    OPENCODE_CACHE_VERSION_BEFORE_FORK_COPIES
-  ) {
-    yield* schedulePersistForStateDir(stateDir);
   }
 });
 

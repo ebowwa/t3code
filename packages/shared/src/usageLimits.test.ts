@@ -8,6 +8,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   type LimitAccount,
   collectExternalUsageLinks,
+  collectLimitNoticeEntries,
   collectLimitNotices,
   collectProviderUsageLimits,
   sameUsageLimitCommandCoverage,
@@ -1359,5 +1360,42 @@ describe("external usage links", () => {
     const presentations = managed({ status });
     expect(collectExternalUsageLinks(presentations)).toHaveLength(links);
     expect(collectLimitNotices(presentations)).toHaveLength(notices);
+  });
+});
+
+describe("limit notice entries", () => {
+  const presentations = new Map([
+    [
+      EnvironmentId.make("env-a"),
+      {
+        entry: { target: { label: "Laptop" } },
+        serverConfig: {
+          providers: [
+            provider({
+              displayName: "ZAI",
+              usageLimits: {
+                checkedAt: "2026-09-03T11:00:00.000Z",
+                windows: [],
+                needsUsageAccess: true,
+              },
+            }),
+          ],
+        },
+      },
+    ],
+  ]);
+
+  it("carries the owning instance on a needs-access notice and nowhere else", () => {
+    const entries = collectLimitNoticeEntries(presentations);
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.text).toBe("ZAI: Allow usage access to show this agent's limits.");
+    expect(entries[0]?.access).toEqual({
+      environmentId: EnvironmentId.make("env-a"),
+      environmentLabel: "Laptop",
+      instanceId: ProviderInstanceId.make("codex"),
+      driver: ProviderDriverKind.make("codex"),
+    });
+    // The string view of the same presentations is unchanged.
+    expect(collectLimitNotices(presentations)).toEqual([entries[0]?.text]);
   });
 });
